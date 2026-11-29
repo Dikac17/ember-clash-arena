@@ -2,22 +2,20 @@
 // Copies game/ and screenshots/ from beside this file into the output directory
 // (/output, or $MAKEFUN_OUTPUT_DIR outside the grader) and writes dossier.json
 // with the vendored make.fun library. Deterministic: same inputs, same bytes.
+// Before copying it validates the source tree the scorer would refuse, and after
+// writing it re-reads the output and checks the copy and the dossier agree.
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
-import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTES, INDEX_HTML_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
+import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DOSSIER_SCHEMA, DossierError, GAME_PATH_MAX_BYTES, INDEX_HTML_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 
 // The scorer's own caps: only text_max_bytes shapes the bytes; the others refuse
 // an entry the scorer would refuse (more than 4 screenshots or one over 256 KiB;
@@ -30,12 +28,48 @@ const caps: DossierCaps = {
   game_max_bytes: 50331648,
   game_path_max_bytes: 1000,
 };
+
+// Pre-flight: the same checks buildDossier would run, applied to the SOURCE tree
+// before anything is copied. A tree the scorer would refuse fails here, fast, with
+// every reason named — not as a raw cpSync error on a missing game/, and never
+// leaving a half-copied /output behind for the next step to trip over.
+const preflight = dossierRefusals(here, 'game', caps);
+if (preflight.length > 0) {
+  console.error([
+    `main.ts: source tree refused before copying (${preflight.length === 1 ? '1 reason' : `${preflight.length} reasons`}):`,
+    ...preflight.map((line) => `  ${line}`),
+  ].join('\n'));
+  process.exit(1);
+}
+
+mkdirSync(out, { recursive: true });
+cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
+mkdirSync(join(out, 'screenshots'), { recursive: true });
+if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+
+let wroteDossier = false;
 try {
   writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+  wroteDossier = true;
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
+}
+
+// Post-write verification: re-read what was written and confirm the copy and the
+// dossier agree with the source. A partial copy, a stale file left in a reused
+// output directory, or a dossier naming the wrong bytes must fail loudly here,
+// not ship silently to the scorer. Read-only: it changes no output bytes.
+if (wroteDossier) {
+  const problems = verifyOutput(here, out);
+  if (problems.length > 0) {
+    console.error([
+      `main.ts: verification failed after writing dossier.json (${problems.length === 1 ? '1 problem' : `${problems.length} problems`}):`,
+      ...problems.map((line) => `  ${line}`),
+    ].join('\n'));
+    process.exitCode = 1;
+  }
 }
 
 // ---- dossier refusals: every refusal buildDossier would make, listed at once ----
@@ -135,4 +169,113 @@ function refusalReport(dir: string, root: 'game' | 'app', caps: DossierCaps, err
     ...found.map((line) => `  ${line}`),
     `(buildDossier stopped at the first it met: ${err.message})`,
   ].join('\n');
+}
+
+// ---- post-write verification: the output must be the source, byte for byte ----
+
+/** A directory's files: POSIX relative path to size, how many directories it holds, and any non-file entry. */
+function walkFiles(root: string): { files: Map<string, number>; directories: number; special: string[] } {
+  const files = new Map<string, number>();
+  const special: string[] = [];
+  let directories = 0;
+  const stack = [''];
+  while (stack.length > 0) {
+    const rel = stack.pop()!;
+    let entries;
+    try {
+      entries = readdirSync(rel === '' ? root : join(root, rel), { withFileTypes: true });
+    } catch {
+      continue; // the caller reports the missing files this leaves behind
+    }
+    for (const e of entries) {
+      const path = rel === '' ? e.name : `${rel}/${e.name}`;
+      let st;
+      try { st = lstatSync(join(root, path)); } catch { continue; }
+      if (st.isDirectory()) { directories++; stack.push(path); }
+      else if (st.isFile()) files.set(path, st.size);
+      else special.push(path);
+    }
+  }
+  return { files, directories, special };
+}
+
+/**
+ * Everything the written output must satisfy, as a list of problems (empty when
+ * it is good): the copied trees equal the source trees, dossier.json parses and
+ * is this entry's dossier, every image it names is the screenshot on disk (same
+ * name, media type, sha256 and base64), and its Game-block totals are the copied
+ * game tree's own totals.
+ */
+function verifyOutput(src: string, out: string): string[] {
+  const problems: string[] = [];
+  const n = (v: number): string => v.toLocaleString('en-US');
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff]);
+  const mediaOf = (bytes: Buffer): string | null =>
+    bytes.subarray(0, 8).equals(png) ? 'image/png' : bytes.subarray(0, 3).equals(jpeg) ? 'image/jpeg' : null;
+
+  // 1. The copied trees must equal the source trees: same files, same sizes, nothing extra.
+  let outShots: Map<string, number> | null = null;
+  for (const tree of ['game', 'screenshots'] as const) {
+    const from = walkFiles(join(src, tree));
+    const to = walkFiles(join(out, tree));
+    if (tree === 'screenshots') outShots = to.files;
+    for (const [path, size] of [...from.files].sort()) {
+      if (!to.files.has(path)) problems.push(`verify: ${tree}/${path} was not copied to the output`);
+      else if (to.files.get(path) !== size) problems.push(`verify: ${tree}/${path} copied as ${n(to.files.get(path)!)} bytes, source is ${n(size)} bytes`);
+    }
+    for (const path of [...to.files.keys()].sort()) {
+      if (!from.files.has(path)) problems.push(`verify: ${tree}/${path} is in the output but not in the source (a stale file in a reused output directory?)`);
+    }
+    for (const path of from.special) problems.push(`verify: ${tree}/${path} is a symbolic link or special file`);
+    for (const path of to.special) problems.push(`verify: ${tree}/${path} is a symbolic link or special file in the output`);
+  }
+
+  // 2. dossier.json must parse and be the dossier this entry's bytes describe.
+  let doc: unknown;
+  try {
+    doc = JSON.parse(readFileSync(join(out, 'dossier.json'), 'utf8'));
+  } catch (err) {
+    problems.push(`verify: dossier.json cannot be read back as JSON (${(err as Error).message})`);
+    return problems;
+  }
+  if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) {
+    problems.push('verify: dossier.json is not a JSON object');
+    return problems;
+  }
+  const d = doc as Record<string, unknown>;
+  if (d.schema !== DOSSIER_SCHEMA) problems.push(`verify: dossier.json schema is ${JSON.stringify(d.schema)}, not ${JSON.stringify(DOSSIER_SCHEMA)}`);
+  if (d.cover !== 0) problems.push(`verify: dossier.json cover is ${JSON.stringify(d.cover)}, not 0`);
+  if (typeof d.text !== 'string' || !d.text.startsWith('## Game')) problems.push('verify: dossier.json text is not the "## Game" block');
+  if (!Array.isArray(d.images)) {
+    problems.push('verify: dossier.json images is not an array');
+  } else {
+    // 3. Every image the dossier names must be the screenshot on disk: same name, type and bytes.
+    for (const image of d.images) {
+      if (typeof image !== 'object' || image === null || Array.isArray(image)) { problems.push('verify: dossier.json holds an image that is not an object'); continue; }
+      const img = image as Record<string, unknown>;
+      if (typeof img.name !== 'string') { problems.push('verify: dossier.json holds an image with no name'); continue; }
+      const name = img.name;
+      let bytes: Buffer;
+      try { bytes = readFileSync(join(out, 'screenshots', name)); } catch { problems.push(`verify: dossier.json names screenshots/${name}, which is not in the output`); continue; }
+      const media = mediaOf(bytes);
+      if (img.media_type !== media) problems.push(`verify: dossier.json says screenshots/${name} is ${JSON.stringify(img.media_type)}, the bytes are ${media ?? 'neither PNG nor JPEG'}`);
+      if (img.sha256 !== createHash('sha256').update(bytes).digest('hex')) problems.push(`verify: dossier.json sha256 for screenshots/${name} does not match the file on disk`);
+      if (img.base64 !== bytes.toString('base64')) problems.push(`verify: dossier.json base64 for screenshots/${name} does not match the file on disk`);
+    }
+    for (const name of [...(outShots ?? new Map<string, number>()).keys()].sort()) {
+      if (!d.images.some((image) => typeof image === 'object' && image !== null && (image as Record<string, unknown>).name === name)) {
+        problems.push(`verify: screenshots/${name} is in the output but the dossier does not name it`);
+      }
+    }
+  }
+
+  // 4. The dossier's Game-block totals must be the copied game tree's own totals.
+  const game = walkFiles(join(out, 'game'));
+  const totalBytes = [...game.files.values()].reduce((a, b) => a + b, 0);
+  const count = game.files.size + game.directories;
+  if (typeof d.text === 'string' && !d.text.includes(`Totals: ${count} files and directories (${totalBytes} bytes)`)) {
+    problems.push(`verify: dossier.json text names different Game totals than the copied game/ (${n(count)} entries, ${n(totalBytes)} bytes)`);
+  }
+  return problems;
 }
