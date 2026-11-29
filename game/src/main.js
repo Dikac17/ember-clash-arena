@@ -1,47 +1,42 @@
-// EMBER CLASH — boot and main loop.
-// One job: wire the canvas, input, audio and game together, run the
-// 60 fps loop, and honour ?shot= for deterministic screenshots.
-
-import { CFG } from './config.js';
-import { createGame, update, render } from './game.js';
-import { createInput, attachInput, pumpInput } from './input.js';
-import { createAudio } from './audio.js';
+// EMBER CLASH — bootstrap. One job: wire canvas + input + game loop together.
+import { W, H } from './config.js';
+import { makeGame, update } from './game.js';
+import { render } from './render.js';
+import { makeInput, attachInput, endFrame } from './input.js';
+import { ensureAudio } from './audio.js';
 import { applyShot } from './shots.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
+canvas.width = W;
+canvas.height = H;
 
-const input = createInput();
+const game = makeGame();
+const input = makeInput();
 attachInput(input, canvas);
-const audio = createAudio();
-const game = createGame(canvas, ctx, input, audio);
-window.__game = game; // debug hook: lets automated checks read state/hp
+window.addEventListener('pointerdown', ensureAudio, { once: true });
+window.addEventListener('keydown', ensureAudio, { once: true });
 
-// Screenshot mode: ?shot=start|fight|winner|moves freezes one exact frame.
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-if (shot) applyShot(game, shot);
-
-let last = performance.now();
-let acc = 0;
-const STEP = 1000 / 60;
-
-function frame(now) {
-  requestAnimationFrame(frame);
-  if (game.frozen) {
-    // Same frame, every time: deterministic for screenshots.
-    render(game);
-    return;
-  }
-  acc += Math.min(now - last, 100);
-  last = now;
-  while (acc >= STEP) {
-    acc -= STEP;
-    game.t += STEP / 1000;
-    pumpInput(input);
-    update(game);
-  }
-  render(game);
+// Deterministic screenshot scenes: ?shot=title|fight|winner|moves
+const shot = new URLSearchParams(window.location.search).get('shot');
+if (shot) {
+  // Freeze the posed scene: render it every frame without advancing the fight.
+  applyShot(game, shot);
+  const draw = () => { render(ctx, game, game.t); requestAnimationFrame(draw); };
+  draw();
+} else {
+  let last = performance.now();
+  const loop = (now) => {
+    const dt = Math.min(100, now - last);
+    last = now;
+    update(game, input, dt);
+    render(ctx, game, game.t);
+    endFrame(input);
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
 }
 
-requestAnimationFrame(frame);
+// Exposed for headless play-tests: window.__game lets a test drive keys and read HP.
+window.__game = game;
+window.__input = input;

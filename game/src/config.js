@@ -1,48 +1,41 @@
-// EMBER CLASH — tuning constants.
-// One job: every number the rest of the game balances against lives here,
-// so a balance pass touches this file and nothing else.
+// EMBER CLASH — shared constants. One job: the numbers every other module reads.
+export const W = 1280;
+export const H = 720;
+export const GROUND_Y = 620;
+export const FLOOR_LEFT = 60;
+export const FLOOR_RIGHT = 1220;
+export const GRAVITY = 0.9;
+export const WALK_SPEED = 4.2;
+export const JUMP_VEL = -16;
+export const MAX_HP = 100;
+export const ROUND_TIME = 60;
+export const ROUNDS_TO_WIN = 2;
 
-export const CFG = {
-  // Canvas (logical resolution; the page scales it with CSS).
-  W: 1280,
-  H: 720,
-
-  // Arena floor.
-  GROUND_Y: 606,
-  ARENA_LEFT: 70,
-  ARENA_RIGHT: 1210,
-
-  // Physics (per frame at 60 fps).
-  GRAVITY: 0.72,
-  JUMP_VY: -13.5,
-  WALK_SPEED: 3.4,
-  AIR_DRIFT: 2.2,
-  FRICTION: 0.8,
-
-  // Fighters.
-  MAX_HP: 100,
-  ROUNDS_TO_WIN: 2,
-  ROUND_TIME: 60, // seconds
-  PUSHBACK_SOFT: 1.2,
-
-  // Feel.
-  SHAKE_MAX: 9,
-  KO_SLOWMO_FRAMES: 70,
-  HITSTOP_JAB: 4,
-  HITSTOP_HEAVY: 7,
-  HITSTOP_SPECIAL: 6,
-  HITSTOP_BLOCK: 3,
-
-  // Projectiles.
-  PROJECTILE_SPEED: 7.5,
-
-  // Colours.
-  COLOURS: {
-    ember: { main: '#ff3b1f', dark: '#8f1200', light: '#ffb347', glow: '#ff7a2f', skin: '#e8a06a' },
-    tempest: { main: '#2f7bff', dark: '#0b2a6b', light: '#7fd4ff', glow: '#4da6ff', skin: '#c98d5f' },
+export const FIGHTERS = {
+  ember: {
+    id: 'ember',
+    name: 'EMBER',
+    title: 'Crimson Fire Brawler',
+    main: '#ff3b2f',
+    dark: '#8f0f08',
+    glow: '#ff7a3c',
+    accent: '#ffd23c',
+    skin: '#f2b28a',
+    hair: '#ff5a1f',
+    height: 178,
+    width: 64,
+  },
+  tempest: {
+    id: 'tempest',
+    name: 'TEMPEST',
+    title: 'Deep-Blue Storm Striker',
+    main: '#2f7bff',
+    dark: '#0a2a7a',
+    glow: '#5cc8ff',
+    accent: '#b8f1ff',
+    skin: '#c9a184',
+    hair: '#2f7bff',
+    height: 168,
+    width: 58,
   },
 };
-
-// Damage numbers, sparks and banners never touch these; they read them.
-export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-export const lerp = (a, b, t) => a + (b - a) * t;

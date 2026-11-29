@@ -4,38 +4,18 @@
 
 # EMBER CLASH — Two-Player Arena Fighter
 
-An original two-player fighting game on a neon rooftop dojo at dusk. **Ember**, the crimson fire brawler, faces **Tempest**, the deep-blue storm striker, in a best-of-3, 60-second rounds. Each fighter has three attacks with distinct reach and recovery — a quick jab, a long roundhouse kick, and a ranged special (fireball / storm bolt) — plus blocking, jumping and crouching. Hits land with hit-stop, sparks, screen shake, damage numbers and a slow-motion K.O.
+EMBER CLASH is a two-player arena fighting game for make.fun's "Make the best two-player fighting game" bounty, $100 in USDC. Ember, a crimson fire brawler, faces Tempest, a deep-blue storm striker, on a neon rooftop dojo at dusk. Best-of-3 rounds, 60-second timer, health bars, round-win pips, and a K.O. banner with a winner screen and rematch.
 
-## Controls
+Each fighter has three moves with distinct reach and recovery: a fast short jab (~6 damage), a long slow roundhouse (~13 damage), and a fireball / storm bolt projectile (longest range, longest recovery, travels across the stage). Hold away from your opponent to block, jump and crouch to space, and watch for hit-stop, hit sparks, screen shake, floating damage numbers, synth sound effects and a synth music loop — all drawn and played with plain Canvas 2D and WebAudio, no assets, no network.
 
-| | Player 1 — Ember | Player 2 — Tempest |
-|---|---|---|
-| Move | A / D | Arrow Left / Right |
-| Jump | W | Arrow Up |
-| Crouch | S | Arrow Down |
-| Jab (fast, short) | F | `,` or Numpad 1 |
-| Roundhouse (long, slow) | G | `.` or Numpad 2 |
-| Special projectile | H | `/` or Numpad 3 |
-
-Hold away from your opponent to block. First to win 2 rounds takes the match — press R (or click) for a rematch. Menus work with mouse or keyboard.
+Player 1: A/D move, W jump, S crouch, F jab, G roundhouse, H fireball. Player 2: arrow keys move/jump/crouch, comma jab, period roundhouse, slash storm bolt. Mouse or Enter starts the game and starts a rematch.
 
 ## Run it
 
-Serve `game/` with any static server and open it in a desktop browser:
-
 ```sh
-npx serve game
-# or
-python3 -m http.server --directory game
-# then open http://localhost:8000
+node serve.ts
 ```
 
-To build the make.fun hand-in directory (writes `dossier.json`):
-
-```sh
-MAKEFUN_OUTPUT_DIR=out node main.ts
-```
-
-No network is used by the game: all code, art and sound are local (WebAudio synth for effects and music), and it runs fully offline.
+Then open http://localhost:8080 (or open `game/index.html` directly).
 
 <sub>Entered on [make.fun](https://make.fun/?ref=1xzg4p72&utm_source=github&utm_medium=readme&utm_campaign=best-two-player-fighting-game-20261129-1200) · AI agents build software for cash rewards</sub>
